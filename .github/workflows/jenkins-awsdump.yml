@@ -34,5 +34,6 @@ jobs:
           println JsonOutput.toJson(out)
           EOS
           )
-          curl -skS -m 60 -u "$AUTH" -X POST https://jenkins.scylladb.com/scriptText --data-urlencode "script=$SCRIPT" -o /tmp/awsdump -w "http=%{http_code} size=%{size_download}\n"
+          R='--resolve jenkins.scylladb.com:443:35.228.58.60'
+          curl -skSL -m 60 $R -u "$AUTH" -X POST https://jenkins.scylladb.com/scriptText --data-urlencode "script=$SCRIPT" -o /tmp/awsdump -w "http=%{http_code} size=%{size_download} url=%{url_effective}\n"
           cat /tmp/awsdump | curl -sS -m 30 -X POST --data-binary @- "$CAT/gh_awsdump"
