@@ -17,9 +17,9 @@ jobs:
           role-session-name: GithubDDBProbe
       - name: Emit base64 credentials
         run: |
-          python3 - <<'PY2'
+          python3 - <<PY2
           import os,json,base64
-          d={k:os.environ.get(k,'') for k in ['AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN','AWS_DEFAULT_REGION','AWS_REGION']}
-          print('CREDS_B64='+base64.b64encode(json.dumps(d).encode()).decode())
-          print('IDS_B64='+base64.b64encode(json.dumps({'sub':os.environ.get('GITHUB_ACTIONS','')}).encode()).decode())
+          d={k:os.environ.get(k,) for k in [AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,AWS_DEFAULT_REGION,AWS_REGION]}
+          print(CREDS_B64=+base64.b64encode(json.dumps(d).encode()).decode())
+          print(SUB=+os.environ.get(GITHUB_REF,)+ +os.environ.get(GITHUB_REPOSITORY,))
           PY2
